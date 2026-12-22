@@ -1,16 +1,16 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { api, trackActivity } from '../api';
-import { CATEGORIES, ORDER_STATUSES, formatDate, formatPKR, type Book, type Order } from '../types';
+import { CATEGORIES, ORDER_STATUSES, formatDate, formatPKR, whatsappLink, type Book, type ChatConversation, type Order } from '../types';
+import ChatThread from '../components/ChatThread';
+import { StatusBadge } from '../components/OrderReceipt';
 import { BookCover, EmptyState, Spinner } from '../components/BookCard';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/AppContext';
 
 interface Earnings { grossSales: number; netEarnings: number; platformFee: number; unitsSold: number }
 
-const STATUS_BADGE: Record<string, string> = {
-  Pending: 'badge-amber', Confirmed: 'badge-blue', Shipped: 'badge-purple', Delivered: 'badge-green', Cancelled: 'badge-red',
-};
+
 
 const blankForm = {
   title: '', author: '', isbn: '', category: 'Literature', condition: 'New',
@@ -22,7 +22,7 @@ const COVER_COLORS = ['#14532d', '#7c2d12', '#1e3a5f', '#5b21b6', '#713f12', '#0
 export default function SellerDashboard() {
   const { user } = useAuth();
   const { push } = useToast();
-  const [tab, setTab] = useState<'overview' | 'listings' | 'orders'>('overview');
+  const [tab, setTab] = useState<'overview' | 'listings' | 'orders' | 'chats'>('overview');
   const [myBooks, setMyBooks] = useState<Book[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [earnings, setEarnings] = useState<Earnings>({ grossSales: 0, netEarnings: 0, platformFee: 0, unitsSold: 0 });
@@ -31,6 +31,10 @@ export default function SellerDashboard() {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [orderDrafts, setOrderDrafts] = useState<Record<number, { status: string; date: string; note: string }>>({});
+  const [savingOrderId, setSavingOrderId] = useState<number | null>(null);
+  const [conversations, setConversations] = useState<ChatConversation[]>([]);
+  const [activeConv, setActiveConv] = useState<ChatConversation | null>(null);
 
   const load = async () => {
     try {
@@ -49,6 +53,22 @@ export default function SellerDashboard() {
     trackActivity({ lastAction: 'Opened Seller Dashboard' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const loadConversations = async () => {
+    try {
+      const d = await api<{ conversations: ChatConversation[] }>('/api/chat/conversations');
+      setConversations(d.conversations);
+      setActiveConv((cur) => (cur ? d.conversations.find((c) => c.id === cur.id) || cur : d.conversations[0] || null));
+    } catch { /* best-effort */ }
+  };
+
+  useEffect(() => {
+    loadConversations();
+    if (tab !== 'chats') return;
+    const timer = window.setInterval(loadConversations, 2500);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
 
   const set = (k: keyof typeof blankForm) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setForm((f) => ({ ...f, [k]: e.target.value }));
@@ -105,14 +125,31 @@ export default function SellerDashboard() {
     } finally { setDeletingId(null); }
   };
 
-  const setOrderStatus = async (id: number, status: string) => {
+  const draftFor = (o: Order) => orderDrafts[o.id] || { status: o.status, date: o.expectedDeliveryDate || '', note: o.trackingNote || '' };
+  const setDraft = (o: Order, patch: Partial<{ status: string; date: string; note: string }>) =>
+    setOrderDrafts((d) => ({
+      ...d,
+      [o.id]: Object.assign(
+        { status: o.status, date: o.expectedDeliveryDate || '', note: o.trackingNote || '' },
+        d[o.id] || {},
+        patch,
+      ),
+    }));
+
+  const saveOrderControls = async (o: Order) => {
+    const draft = draftFor(o);
+    if (draft.date && !/^\d{4}-\d{2}-\d{2}$/.test(draft.date)) { push('error', 'Expected delivery date must be a valid date.'); return; }
+    setSavingOrderId(o.id);
     try {
-      await api(`/api/orders/${id}/status`, { method: 'PUT', body: { status } });
-      push('success', `Order updated to ${status}.`);
+      const body: Record<string, string> = { status: draft.status, trackingNote: draft.note };
+      if (draft.date) body.expectedDeliveryDate = draft.date;
+      await api(`/api/orders/${o.id}/status`, { method: 'PUT', body });
+      push('success', `Order ${o.orderNumber} updated → ${draft.status}${draft.date ? ` · ETA ${draft.date}` : ''}. Buyer notified in-app, by email & WhatsApp.`);
+      setOrderDrafts((d) => { const next = { ...d }; delete next[o.id]; return next; });
       await load();
     } catch (err) {
       push('error', err instanceof Error ? err.message : 'Could not update that order.');
-    }
+    } finally { setSavingOrderId(null); }
   };
 
   if (!user) return null;
@@ -131,6 +168,7 @@ export default function SellerDashboard() {
         <button type="button" role="tab" aria-selected={tab === 'overview'} className={`tab-btn${tab === 'overview' ? ' active' : ''}`} onClick={() => setTab('overview')}>Overview &amp; Earnings</button>
         <button type="button" role="tab" aria-selected={tab === 'listings'} className={`tab-btn${tab === 'listings' ? ' active' : ''}`} onClick={() => setTab('listings')}>My Listings ({myBooks.length})</button>
         <button type="button" role="tab" aria-selected={tab === 'orders'} className={`tab-btn${tab === 'orders' ? ' active' : ''}`} onClick={() => setTab('orders')}>Orders ({orders.length})</button>
+        <button type="button" role="tab" aria-selected={tab === 'chats'} className={`tab-btn${tab === 'chats' ? ' active' : ''}`} onClick={() => setTab('chats')}>💬 Customer Messages{conversations.reduce((a, c) => a + c.unreadCount, 0) > 0 ? ` (${conversations.reduce((a, c) => a + c.unreadCount, 0)})` : ''}</button>
       </div>
 
       {tab === 'overview' && (
@@ -141,6 +179,8 @@ export default function SellerDashboard() {
             <div className="kpi-card"><div className="kpi-label">Units sold</div><div className="kpi-value">{earnings.unitsSold}</div><div className="kpi-sub">Across {orders.length} order(s)</div></div>
             <div className="kpi-card"><div className="kpi-label">Active listings</div><div className="kpi-value">{myBooks.length}</div><div className="kpi-sub">Inventory worth {formatPKR(inventoryValue)}</div></div>
             <div className="kpi-card"><div className="kpi-label">Pending orders</div><div className="kpi-value">{pendingOrders}</div><div className="kpi-sub">Awaiting your confirmation</div></div>
+            <div className="kpi-card"><div className="kpi-label">Unread buyer messages</div><div className="kpi-value">{conversations.reduce((a, c) => a + c.unreadCount, 0)}</div><div className="kpi-sub">Customer Messages tab</div></div>
+            <div className="kpi-card"><div className="kpi-label">Pending buyer receipt</div><div className="kpi-value">{orders.filter((o) => !o.buyerConfirmedReceived && o.status !== 'Cancelled').length}</div><div className="kpi-sub">Parcels awaiting buyer confirmation</div></div>
           </div>
 
           <div className="grid-2 mt-6">
@@ -239,40 +279,109 @@ export default function SellerDashboard() {
         <>
           {orders.length === 0 ? (
             <EmptyState title="No incoming orders yet" action={<Link to="/browse" className="btn btn-outline">See the catalog as buyers do</Link>}>
-              When a buyer checks out, their order appears here. Move it Pending → Confirmed → Shipped → Delivered.
+              When a buyer checks out, their order appears here with full contact details. Move it Pending → Confirmed → Shipped → Out for Delivery → Delivered, set the Expected Delivery Date, and add tracking notes — the buyer is notified instantly.
             </EmptyState>
           ) : orders.map((o) => {
             const myItems = o.items.filter((i) => i.sellerId === user.id);
-            const myTotal = myItems.reduce((s, i) => s + i.price * i.qty, 0);
-            const nextStatuses = ORDER_STATUSES.filter((s) => s !== o.status);
+            const myTotal = myItems.reduce((sum, i) => sum + i.price * i.qty, 0);
+            const draft = draftFor(o);
+            const wa = o.buyerPhone ? whatsappLink(o.buyerPhone, `Assalam-o-Alaikum ${o.buyerName}, your SmartBook order ${o.orderNumber} is ${o.status}. Books: ${o.items.map((i) => i.title).join(', ')}. Expected delivery: ${o.expectedDeliveryDate || 'to be confirmed'}.`) : '';
             return (
               <div key={o.id} className="order-card">
                 <div className="order-head">
                   <span className="num">{o.orderNumber}</span>
-                  <span className={`badge ${STATUS_BADGE[o.status] || 'badge-gray'}`}>{o.status}</span>
+                  <span style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                    {o.buyerConfirmedReceived
+                      ? <span className="badge badge-green">✓ Buyer Received {o.receivedAt ? formatDate(o.receivedAt) : ''}</span>
+                      : <span className="badge badge-gray">Pending Receipt</span>}
+                    <StatusBadge status={o.status} />
+                  </span>
                 </div>
-                <p className="small muted">Buyer: <b style={{ color: 'var(--ink)' }}>{o.buyerName}</b> ({o.buyerEmail}) · {o.paymentMethod} · {formatDate(o.createdAt)}</p>
-                <p className="small muted">Deliver to: {o.shippingAddress}</p>
-                <div className="order-items mt-2">
+
+                <div className="contact-grid">
+                  <div><div className="c-label">Buyer Full Name</div><b>{o.buyerName}</b></div>
+                  <div><div className="c-label">Buyer Email / Gmail</div><a href={`mailto:${o.buyerEmail}`}>{o.buyerEmail}</a></div>
+                  <div><div className="c-label">Phone / WhatsApp</div>{o.buyerPhone ? <><b>{o.buyerPhone}</b> · <a href={wa} target="_blank" rel="noreferrer">WhatsApp</a></> : '—'}</div>
+                  <div><div className="c-label">Shipping Address</div>{o.shippingAddress}</div>
+                  <div><div className="c-label">Payment Method</div>{o.paymentMethod}</div>
+                  <div><div className="c-label">Order Total</div><b>{formatPKR(o.totalAmount)}</b> <span className="muted small">(your portion {formatPKR(myTotal)})</span></div>
+                  <div><div className="c-label">Placed</div>{formatDate(o.createdAt)}</div>
+                  <div><div className="c-label">Expected Delivery</div><b>{o.expectedDeliveryDate || 'Not set yet'}</b></div>
+                </div>
+
+                <div className="order-items mt-4">
+                  <p className="small" style={{ fontWeight: 700, marginBottom: '0.3rem' }}>Ordered Books</p>
                   {myItems.map((it) => (
                     <div key={it.id} className="order-item-row"><span>{it.title} × {it.qty}</span><span>{formatPKR(it.price * it.qty)}</span></div>
                   ))}
                 </div>
-                <div className="order-item-row mt-2" style={{ borderTop: '1px dashed var(--line)', paddingTop: '0.6rem' }}>
-                  <span className="small muted">Your portion of this order</span><b>{formatPKR(myTotal)}</b>
+
+                <div className="order-controls">
+                  <div className="field">
+                    <label htmlFor={`status-${o.id}`}>Order Status</label>
+                    <select id={`status-${o.id}`} className="input" value={draft.status} onChange={(e) => setDraft(o, { status: e.target.value })}>
+                      {ORDER_STATUSES.map((st) => <option key={st} value={st}>{st}</option>)}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label htmlFor={`date-${o.id}`}>Expected Delivery Date</label>
+                    <input id={`date-${o.id}`} type="date" className="input" value={draft.date} onChange={(e) => setDraft(o, { date: e.target.value })} />
+                  </div>
+                  <div className="field" style={{ flex: '1 1 260px' }}>
+                    <label htmlFor={`note-${o.id}`}>Tracking Note (shown to buyer)</label>
+                    <input id={`note-${o.id}`} className="input" value={draft.note} onChange={(e) => setDraft(o, { note: e.target.value })} placeholder="e.g. Handed to TCS, tracking SMS sent" maxLength={500} />
+                  </div>
                 </div>
                 <div className="status-actions mt-4">
-                  <span className="small muted" style={{ alignSelf: 'center' }}>Update status:</span>
-                  {nextStatuses.map((s) => (
-                    <button key={s} type="button" className={`btn btn-sm ${s === 'Cancelled' ? 'btn-ghost-danger' : s === 'Delivered' ? 'btn-primary' : 'btn-outline'}`}
-                      onClick={() => setOrderStatus(o.id, s)}>
-                      → {s}
-                    </button>
-                  ))}
+                  <button type="button" className="btn btn-primary btn-sm" disabled={savingOrderId === o.id} onClick={() => saveOrderControls(o)}>
+                    {savingOrderId === o.id ? 'Saving…' : 'Save Status, Date & Note'}
+                  </button>
+                  {o.buyerPhone && <a className="btn btn-whatsapp btn-sm" href={wa} target="_blank" rel="noreferrer">💬 WhatsApp Buyer</a>}
+                  <button type="button" className="btn btn-outline btn-sm" onClick={() => { setTab('chats'); }}>Message Buyer</button>
                 </div>
               </div>
             );
           })}
+        </>
+      )}
+
+      {tab === 'chats' && (
+        <>
+          <p className="muted small">Buyer messages arrive here live (2.5s polling). Pick a conversation and reply — the buyer sees it instantly in their floating chatbox.</p>
+          {conversations.length === 0 ? (
+            <div className="mt-4"><EmptyState title="No customer messages yet">When a buyer taps “Chat with Seller” on one of your books, or opens the floating chat, their message lands here.</EmptyState></div>
+          ) : (
+            <div className="chat-dash-wrap mt-4">
+              <div className="card" style={{ padding: '0.8rem', display: 'flex', flexDirection: 'column', gap: '0.5rem', maxHeight: 560, overflowY: 'auto' }}>
+                {conversations.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    className="recipient-row"
+                    style={{ borderColor: activeConv?.id === c.id ? 'var(--green)' : undefined, background: activeConv?.id === c.id ? 'var(--green-soft)' : undefined }}
+                    onClick={() => setActiveConv(c)}
+                  >
+                    <span className="recipient-avatar">{c.buyerName.slice(0, 1)}</span>
+                    <span className="grow">
+                      <b>{c.buyerName}</b>
+                      <span className="muted small" style={{ display: 'block' }}>{c.buyerEmail}</span>
+                      <span className="muted small" style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 200 }}>
+                        {c.bookTitle ? `${c.bookTitle} · ` : ''}{c.lastMessage || '—'}
+                      </span>
+                    </span>
+                    {c.unreadCount > 0 && <span className="chat-unread-badge">{c.unreadCount}</span>}
+                  </button>
+                ))}
+              </div>
+              <div className="chat-dash-panel">
+                {activeConv ? (
+                  <ChatThread conversation={activeConv} pollMs={2500} onRead={loadConversations} />
+                ) : (
+                  <p className="muted small" style={{ padding: '1.2rem' }}>Select a customer conversation.</p>
+                )}
+              </div>
+            </div>
+          )}
         </>
       )}
     </div>

@@ -9,6 +9,7 @@ export const users = sqliteTable('users', {
   role: text('role', { enum: ['buyer', 'seller', 'admin'] }).notNull().default('buyer'),
   status: text('status', { enum: ['active', 'suspended'] }).notNull().default('active'),
   dailyGoalPages: integer('daily_goal_pages').notNull().default(20),
+  phone: text('phone').notNull().default(''),
   createdAt: text('created_at').notNull(),
 });
 
@@ -42,10 +43,15 @@ export const orders = sqliteTable('orders', {
   buyerEmail: text('buyer_email').notNull(),
   totalAmount: real('total_amount').notNull(),
   paymentMethod: text('payment_method').notNull().default('Cash on Delivery'),
-  status: text('status', { enum: ['Pending', 'Confirmed', 'Shipped', 'Delivered', 'Cancelled'] })
+  status: text('status', { enum: ['Pending', 'Confirmed', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled'] })
     .notNull()
     .default('Pending'),
   shippingAddress: text('shipping_address').notNull().default(''),
+  buyerPhone: text('buyer_phone').notNull().default(''),
+  expectedDeliveryDate: text('expected_delivery_date').notNull().default(''),
+  trackingNote: text('tracking_note').notNull().default(''),
+  buyerConfirmedReceived: integer('buyer_confirmed_received').notNull().default(0),
+  receivedAt: text('received_at').notNull().default(''),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 });
@@ -126,8 +132,57 @@ export const readingProgress = sqliteTable(
   (t) => [primaryKey({ columns: [t.userId, t.bookId] })],
 );
 
+
+/** Buyer <-> staff (seller/admin) chat conversations. One row per buyer+staff(+book) pair. */
+export const chatConversations = sqliteTable('chat_conversations', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  buyerId: integer('buyer_id').notNull(),
+  buyerName: text('buyer_name').notNull(),
+  buyerEmail: text('buyer_email').notNull().default(''),
+  staffId: integer('staff_id').notNull(),
+  staffName: text('staff_name').notNull(),
+  staffEmail: text('staff_email').notNull().default(''),
+  staffRole: text('staff_role').notNull(),
+  bookId: integer('book_id').notNull().default(0),
+  bookTitle: text('book_title').notNull().default(''),
+  lastMessage: text('last_message').notNull().default(''),
+  lastMessageAt: text('last_message_at').notNull().default(''),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+/** Individual chat messages inside a conversation. */
+export const chatMessages = sqliteTable('chat_messages', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  conversationId: integer('conversation_id').notNull(),
+  senderId: integer('sender_id').notNull(),
+  senderName: text('sender_name').notNull(),
+  senderRole: text('sender_role').notNull(),
+  receiverId: integer('receiver_id').notNull(),
+  receiverRole: text('receiver_role').notNull(),
+  message: text('message').notNull(),
+  isRead: integer('is_read').notNull().default(0),
+  createdAt: text('created_at').notNull(),
+});
+
+/** In-app / simulated email / simulated WhatsApp notifications. */
+export const notifications = sqliteTable('notifications', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  userId: integer('user_id').notNull(),
+  title: text('title').notNull(),
+  message: text('message').notNull(),
+  channel: text('channel').notNull().default('in-app'),
+  orderId: integer('order_id').notNull().default(0),
+  isRead: integer('is_read').notNull().default(0),
+  createdAt: text('created_at').notNull(),
+});
+
 export type UserRow = typeof users.$inferSelect;
 export type BookRow = typeof books.$inferSelect;
 export type OrderRow = typeof orders.$inferSelect;
 export type ExchangeRow = typeof exchanges.$inferSelect;
 export type ActivityRow = typeof userActivity.$inferSelect;
+
+export type ChatConversationRow = typeof chatConversations.$inferSelect;
+export type ChatMessageRow = typeof chatMessages.$inferSelect;
+export type NotificationRow = typeof notifications.$inferSelect;

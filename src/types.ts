@@ -39,8 +39,35 @@ export interface OrderItem {
 
 export interface Order {
   id: number; orderNumber: string; buyerId: number; buyerName: string; buyerEmail: string;
+  buyerPhone: string;
   totalAmount: number; paymentMethod: string; status: string; shippingAddress: string;
+  expectedDeliveryDate: string; trackingNote: string;
+  buyerConfirmedReceived: boolean; receivedAt: string;
   createdAt: string; updatedAt: string; items: OrderItem[];
+}
+
+export interface ChatRecipient { id: number; name: string; email: string; role: Role }
+
+export interface ChatConversation {
+  id: number; buyerId: number; buyerName: string; buyerEmail: string;
+  staffId: number; staffName: string; staffEmail: string; staffRole: string;
+  bookId: number; bookTitle: string;
+  lastMessage: string; lastMessageAt: string;
+  unreadCount: number; isAdminSupport: boolean;
+  createdAt: string; updatedAt: string;
+}
+
+export interface ChatMessage {
+  id: number; conversationId: number;
+  senderId: number; senderName: string; senderRole: string;
+  receiverId: number; receiverRole: string;
+  message: string; isRead: boolean; createdAt: string;
+}
+
+export interface AppNotification {
+  id: number; userId: number; title: string; message: string;
+  channel: 'in-app' | 'email' | 'whatsapp' | 'chat' | string;
+  orderId: number; isRead: boolean; createdAt: string;
 }
 
 export interface Exchange {
@@ -70,7 +97,9 @@ export interface AdminActivityRow {
 }
 
 export const CATEGORIES = ['All', 'Computer Science', 'Literature', 'Business', 'Science', 'History'] as const;
-export const ORDER_STATUSES = ['Pending', 'Confirmed', 'Shipped', 'Delivered', 'Cancelled'] as const;
+export const ORDER_STATUSES = ['Pending', 'Confirmed', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled'] as const;
+
+export const DELIVERY_STEPS = ['Order Placed', 'Confirmed', 'Shipped', 'Out for Delivery', 'Delivered'] as const;
 
 export function dashboardPath(role: Role): string {
   if (role === 'admin') return '/dashboard/admin';
@@ -86,4 +115,23 @@ export function formatDate(iso: string): string {
   try {
     return new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(iso));
   } catch { return iso; }
+}
+
+/** Pakistan-friendly wa.me number: 0300… -> 92300…, keeps international digits. */
+export function whatsappNumber(phone: string): string {
+  const digits = (phone || '').replace(/[^0-9]/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('0')) return `92${digits.slice(1)}`;
+  return digits;
+}
+
+export function whatsappLink(phone: string, text: string): string {
+  const n = whatsappNumber(phone);
+  return `https://wa.me/${n}?text=${encodeURIComponent(text)}`;
+}
+
+export function orderWhatsAppText(order: Order): string {
+  const titles = order.items.map((i) => `${i.title} ×${i.qty}`).join(', ');
+  const eta = order.expectedDeliveryDate || 'to be confirmed by the seller';
+  return `Assalam-o-Alaikum! I am checking my SmartBook order ${order.orderNumber}. Books: ${titles}. Total: PKR ${order.totalAmount}. Expected delivery: ${eta}. Status: ${order.status}.`;
 }

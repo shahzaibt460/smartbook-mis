@@ -441,12 +441,38 @@ export function seedDatabase() {
     }).run();
   }
 
+  // Dedicated permanent seller: SmartBook Official Store (seller@smartbook.com).
+  const sellerEmail = (process.env.SELLER_EMAIL || 'seller@smartbook.com').toLowerCase();
+  const sellerPassword = process.env.SELLER_PASSWORD || 'Seller@1234';
+  const sellerNameCfg = process.env.SELLER_NAME || 'SmartBook Official Store';
+  let officialSeller = db.select().from(users).where(eq(users.email, sellerEmail)).get();
+  if (!officialSeller) {
+    const hash = bcrypt.hashSync(sellerPassword, 10);
+    const [row] = db
+      .insert(users)
+      .values({ name: sellerNameCfg, email: sellerEmail, passwordHash: hash, role: 'seller', status: 'active', dailyGoalPages: 20, createdAt: now })
+      .returning()
+      .all();
+    officialSeller = row;
+    console.log(`[seed] Official seller created: ${sellerEmail}`);
+  } else if (officialSeller.role !== 'seller') {
+    db.update(users).set({ role: 'seller' }).where(eq(users.id, officialSeller.id)).run();
+  }
+  const sellerActivity = db.select().from(userActivity).where(eq(userActivity.userId, officialSeller.id)).get();
+  if (!sellerActivity) {
+    db.insert(userActivity).values({
+      userId: officialSeller.id, userName: officialSeller.name, userEmail: officialSeller.email, role: 'seller',
+      currentBookTitle: '—', currentPage: 0, totalPages: 0,
+      lastViewedCatalog: 'All Books', lastAction: 'Official Store signed in', updatedAt: now,
+    }).run();
+  }
+
   const existing = db.select().from(books).all();
   if (existing.length === 0) {
     const insert = db.insert(books).values(
       SEED_BOOKS.map((b, i) => ({
-        sellerId: admin!.id,
-        sellerName: 'SmartBook Catalog',
+        sellerId: officialSeller!.id,
+        sellerName: officialSeller!.name,
         title: b.title,
         author: b.author,
         isbn: b.isbn,
@@ -464,6 +490,16 @@ export function seedDatabase() {
       })),
     );
     insert.run();
-    console.log(`[seed] Inserted ${SEED_BOOKS.length} catalog books owned by ${adminEmail}`);
+    console.log(`[seed] Inserted ${SEED_BOOKS.length} catalog books owned by ${officialSeller!.email}`);
+  } else {
+    // Upgrade path: catalog formerly seeded under the admin now belongs to the Official Store.
+    const migrated = db.select().from(books).where(eq(books.sellerId, admin.id)).all();
+    if (migrated.length > 0) {
+      db.update(books)
+        .set({ sellerId: officialSeller.id, sellerName: officialSeller.name })
+        .where(eq(books.sellerId, admin.id))
+        .run();
+      console.log(`[seed] Migrated ${migrated.length} catalog book(s) to ${officialSeller.email}`);
+    }
   }
 }

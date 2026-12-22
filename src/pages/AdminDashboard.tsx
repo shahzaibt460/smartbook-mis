@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, downloadCsv } from '../api';
-import { formatDate, formatPKR, type AdminActivityRow, type Exchange, type Order } from '../types';
+import { formatDate, formatPKR, whatsappLink, type AdminActivityRow, type ChatConversation, type Exchange, type Order } from '../types';
+import ChatThread from '../components/ChatThread';
 import { Spinner } from '../components/BookCard';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/AppContext';
@@ -9,12 +10,12 @@ import { useToast } from '../context/AppContext';
 interface Stats {
   totalUsers: number; activeUsers: number; totalSellers: number; totalBuyers: number;
   activeReaders: number; catalogBooks: number; totalOrders: number;
-  grossSales: number; platformRevenue: number; totalExchanges: number;
+  grossSales: number; platformRevenue: number; totalExchanges: number; totalChats?: number; totalMessages?: number;
 }
 interface CategorySale { category: string; units: number; revenue: number }
 
 const STATUS_BADGE: Record<string, string> = {
-  Pending: 'badge-amber', Confirmed: 'badge-blue', Shipped: 'badge-purple',
+  Pending: 'badge-amber', Confirmed: 'badge-blue', Shipped: 'badge-purple', 'Out for Delivery': 'badge-blue',
   Delivered: 'badge-green', Cancelled: 'badge-red',
   Accepted: 'badge-green', Rejected: 'badge-red', Completed: 'badge-blue',
 };
@@ -33,7 +34,7 @@ function timeAgo(iso: string): string {
 export default function AdminDashboard() {
   const { user } = useAuth();
   const { push } = useToast();
-  const [tab, setTab] = useState<'monitor' | 'orders' | 'exchanges' | 'reports'>('monitor');
+  const [tab, setTab] = useState<'monitor' | 'orders' | 'exchanges' | 'chatdesk' | 'reports'>('monitor');
   const [stats, setStats] = useState<Stats | null>(null);
   const [categorySales, setCategorySales] = useState<CategorySale[]>([]);
   const [activity, setActivity] = useState<AdminActivityRow[]>([]);
@@ -42,6 +43,9 @@ export default function AdminDashboard() {
   const [loading, setLoading] = useState(true);
   const [lastSync, setLastSync] = useState<Date>(new Date());
   const [exporting, setExporting] = useState('');
+  const [conversations, setConversations] = useState<ChatConversation[]>([]);
+  const [activeConv, setActiveConv] = useState<ChatConversation | null>(null);
+  const [chatFilter, setChatFilter] = useState<'all' | 'admin' | 'seller'>('all');
   const timer = useRef<number | null>(null);
 
   const loadStats = useCallback(async () => {
@@ -69,6 +73,21 @@ export default function AdminDashboard() {
   }, [loadStats, loadMonitor, push]);
 
   useEffect(() => { loadAll(); }, [loadAll]);
+
+  const loadConversations = useCallback(async () => {
+    try {
+      const d = await api<{ conversations: ChatConversation[] }>('/api/chat/conversations');
+      setConversations(d.conversations);
+      setActiveConv((cur) => (cur ? d.conversations.find((c) => c.id === cur.id) || cur : d.conversations[0] || null));
+    } catch { /* best-effort */ }
+  }, []);
+
+  useEffect(() => {
+    loadConversations();
+    if (tab !== 'chatdesk') return;
+    const timer = window.setInterval(loadConversations, 2500);
+    return () => window.clearInterval(timer);
+  }, [tab, loadConversations]);
 
   // 5-second auto-poll of the live monitor while it is the active tab.
   useEffect(() => {
@@ -136,6 +155,7 @@ export default function AdminDashboard() {
         <div className="kpi-card"><div className="kpi-label">Total Orders</div><div className="kpi-value">{stats.totalOrders}</div><div className="kpi-sub">{stats.totalBuyers} buyer account(s)</div></div>
         <div className="kpi-card"><div className="kpi-label">Gross Sales</div><div className="kpi-value">{formatPKR(stats.grossSales)}</div><div className="kpi-sub">Non-cancelled order value</div></div>
         <div className="kpi-card highlight"><div className="kpi-label">Platform Revenue (10%)</div><div className="kpi-value">{formatPKR(stats.platformRevenue)}</div><div className="kpi-sub">Seller commission earned</div></div>
+        <div className="kpi-card"><div className="kpi-label">Support Chats</div><div className="kpi-value">{stats.totalChats ?? conversations.length}</div><div className="kpi-sub">{stats.totalMessages ?? 0} messages exchanged</div></div>
       </div>
 
       <div className="tabs mt-8" role="tablist">
@@ -144,6 +164,7 @@ export default function AdminDashboard() {
         </button>
         <button type="button" role="tab" aria-selected={tab === 'orders'} className={`tab-btn${tab === 'orders' ? ' active' : ''}`} onClick={() => setTab('orders')}>Orders ({orders.length})</button>
         <button type="button" role="tab" aria-selected={tab === 'exchanges'} className={`tab-btn${tab === 'exchanges' ? ' active' : ''}`} onClick={() => setTab('exchanges')}>Exchanges ({exchanges.length})</button>
+        <button type="button" role="tab" aria-selected={tab === 'chatdesk'} className={`tab-btn${tab === 'chatdesk' ? ' active' : ''}`} onClick={() => setTab('chatdesk')}>💬 Master Chat Monitor ({conversations.length})</button>
         <button type="button" role="tab" aria-selected={tab === 'reports'} className={`tab-btn${tab === 'reports' ? ' active' : ''}`} onClick={() => setTab('reports')}>MIS Reports &amp; Export</button>
       </div>
 
@@ -216,25 +237,33 @@ export default function AdminDashboard() {
 
       {tab === 'orders' && (
         <div className="table-wrap">
-          <table aria-label="All orders">
-            <thead><tr><th>Order</th><th>Buyer</th><th>Items</th><th>Total</th><th>Payment</th><th>Status</th><th>Placed</th><th>Manage</th></tr></thead>
+          <table aria-label="All orders" style={{ minWidth: 980 }}>
+            <thead><tr><th>Order</th><th>Buyer &amp; Contact</th><th>Items</th><th>Total</th><th>Payment</th><th>Status</th><th>Expected Delivery</th><th>Buyer Receipt</th><th>Placed</th><th>Override Status</th></tr></thead>
             <tbody>
-              {orders.length === 0 && <tr><td colSpan={8} className="muted">No orders in the system yet.</td></tr>}
+              {orders.length === 0 && <tr><td colSpan={10} className="muted">No orders in the system yet.</td></tr>}
               {orders.map((o) => (
                 <tr key={o.id}>
-                  <td><b>{o.orderNumber}</b><div className="sub">{o.shippingAddress}</div></td>
-                  <td>{o.buyerName}<div className="sub">{o.buyerEmail}</div></td>
+                  <td><b>{o.orderNumber}</b><div className="sub">{o.shippingAddress}</div>{o.trackingNote && <div className="sub">Note: {o.trackingNote}</div>}</td>
+                  <td>
+                    <b>{o.buyerName}</b>
+                    <div className="sub">{o.buyerEmail}</div>
+                    <div className="sub">{o.buyerPhone ? <>📱 {o.buyerPhone} · <a href={whatsappLink(o.buyerPhone, `Assalam-o-Alaikum ${o.buyerName}, regarding your SmartBook order ${o.orderNumber}.`)} target="_blank" rel="noreferrer">WhatsApp</a></> : 'No phone recorded'}</div>
+                  </td>
                   <td>{o.items.map((i) => `${i.title} ×${i.qty}`).join(', ')}</td>
                   <td><b>{formatPKR(o.totalAmount)}</b></td>
                   <td>{o.paymentMethod}</td>
                   <td><span className={`badge ${STATUS_BADGE[o.status] || 'badge-gray'}`}>{o.status}</span></td>
+                  <td>{o.expectedDeliveryDate ? <b>{o.expectedDeliveryDate}</b> : <span className="sub">Not set</span>}</td>
+                  <td>{o.buyerConfirmedReceived
+                    ? <span className="badge badge-green">✓ Received{o.receivedAt ? ` ${formatDate(o.receivedAt)}` : ''}</span>
+                    : <span className="badge badge-gray">Pending Receipt</span>}</td>
                   <td className="sub">{formatDate(o.createdAt)}</td>
                   <td>
                     <div className="status-actions">
-                      {(['Pending', 'Confirmed', 'Shipped', 'Delivered', 'Cancelled'] as const)
-                        .filter((s) => s !== o.status)
-                        .map((s) => (
-                          <button key={s} type="button" className="btn btn-outline btn-sm" onClick={() => setOrderStatus(o.id, s)}>{s}</button>
+                      {(['Pending', 'Confirmed', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled'] as const)
+                        .filter((st) => st !== o.status)
+                        .map((st) => (
+                          <button key={st} type="button" className="btn btn-outline btn-sm" onClick={() => setOrderStatus(o.id, st)}>{st}</button>
                         ))}
                     </div>
                   </td>
@@ -275,6 +304,65 @@ export default function AdminDashboard() {
         </div>
       )}
 
+      {tab === 'chatdesk' && (
+        <>
+          <p className="muted small">
+            Master oversight of every Buyer–Admin support chat (reply live below) and every Buyer–Seller conversation on the platform (monitored live, 2.5s polling).
+          </p>
+          <div className="cat-chips mt-4">
+            {([
+              { id: 'all', label: 'All Conversations' },
+              { id: 'admin', label: 'Buyer ↔ Admin Support' },
+              { id: 'seller', label: 'Buyer ↔ Seller' },
+            ] as const).map((f) => (
+              <button key={f.id} type="button" className={`cat-chip${chatFilter === f.id ? ' active' : ''}`} onClick={() => setChatFilter(f.id)}>{f.label}</button>
+            ))}
+          </div>
+          {conversations.filter((c) => chatFilter === 'all' || c.staffRole === chatFilter).length === 0 ? (
+            <p className="muted mt-4">No conversations in this view yet.</p>
+          ) : (
+            <div className="chat-dash-wrap mt-4">
+              <div className="card" style={{ padding: '0.8rem', display: 'flex', flexDirection: 'column', gap: '0.5rem', maxHeight: 560, overflowY: 'auto' }}>
+                {conversations
+                  .filter((c) => chatFilter === 'all' || c.staffRole === chatFilter)
+                  .map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      className="recipient-row"
+                      style={{ borderColor: activeConv?.id === c.id ? 'var(--green)' : undefined, background: activeConv?.id === c.id ? 'var(--green-soft)' : undefined }}
+                      onClick={() => setActiveConv(c)}
+                    >
+                      <span className="recipient-avatar">{c.buyerName.slice(0, 1)}</span>
+                      <span className="grow">
+                        <b>{c.buyerName}</b> <span className="muted small">↔ {c.staffName}</span>
+                        <span className="muted small" style={{ display: 'block' }}>{c.buyerEmail} · {c.bookTitle || 'General support'}</span>
+                        <span className="muted small" style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 200 }}>{c.lastMessage || '—'}</span>
+                      </span>
+                      <span className={`badge ${c.staffRole === 'admin' ? 'badge-purple' : 'badge-blue'}`}>{c.staffRole}</span>
+                      {c.unreadCount > 0 && <span className="chat-unread-badge">{c.unreadCount}</span>}
+                    </button>
+                  ))}
+              </div>
+              <div className="chat-dash-panel">
+                {activeConv ? (
+                  <>
+                    <div style={{ padding: '0.7rem 1rem', borderBottom: '1px solid var(--line)', background: '#f4efe4', fontSize: '0.9rem' }}>
+                      <b>{activeConv.buyerName}</b> ↔ <b>{activeConv.staffName}</b> ({activeConv.staffRole})
+                      {activeConv.bookTitle ? <> · re: <b>{activeConv.bookTitle}</b></> : ''}
+                      {activeConv.staffRole === 'seller' && <span className="badge badge-amber" style={{ marginLeft: '0.5rem' }}>Monitored — your replies go to the buyer</span>}
+                    </div>
+                    <ChatThread conversation={activeConv} pollMs={2500} onRead={loadConversations} />
+                  </>
+                ) : (
+                  <p className="muted small" style={{ padding: '1.2rem' }}>Select a conversation to monitor or join as Support Desk.</p>
+                )}
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
       {tab === 'reports' && (
         <>
           <div className="grid-2">
@@ -301,6 +389,8 @@ export default function AdminDashboard() {
                   { type: 'books', label: 'Catalog Books', desc: 'Titles, prices, stock & sellers' },
                   { type: 'activity', label: 'Live Activity', desc: 'Current book & page per user' },
                   { type: 'exchanges', label: 'Exchanges', desc: 'All peer-to-peer trade requests' },
+                  { type: 'chats', label: 'Chat Log', desc: 'Every Buyer–Seller/Admin message' },
+                  { type: 'notifications', label: 'Notifications', desc: 'In-app, email & WhatsApp order alerts' },
                 ].map((r) => (
                   <div key={r.type} className="list-row" style={{ boxShadow: 'none', margin: 0 }}>
                     <div className="grow"><b>{r.label}</b><div className="muted small">{r.desc}</div></div>
@@ -321,6 +411,8 @@ export default function AdminDashboard() {
               <div className="order-item-row"><span>Gross sales (all time)</span><b>{formatPKR(stats.grossSales)}</b></div>
               <div className="order-item-row"><span>Platform revenue retained (10%)</span><b style={{ color: 'var(--green)' }}>{formatPKR(stats.platformRevenue)}</b></div>
               <div className="order-item-row"><span>Readers active in last 24 hours</span><b>{stats.activeReaders}</b></div>
+              <div className="order-item-row"><span>Chat conversations / messages</span><b>{stats.totalChats ?? conversations.length} / {stats.totalMessages ?? '—'}</b></div>
+              <div className="order-item-row"><span>Orders awaiting buyer receipt confirmation</span><b>{orders.filter((o) => !o.buyerConfirmedReceived && o.status !== 'Cancelled').length}</b></div>
             </div>
           </div>
         </>

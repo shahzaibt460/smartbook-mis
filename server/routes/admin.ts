@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { desc, eq, gte } from 'drizzle-orm';
 import { db } from '../db/db';
-import { books, exchanges, orderItems, orders, userActivity, users } from '../db/schema';
+import { books, chatConversations, chatMessages, exchanges, notifications, orderItems, orders, userActivity, users } from '../db/schema';
 import { requireAuth, requireRole } from '../middleware/auth';
 
 const router = Router();
@@ -50,6 +50,8 @@ router.get('/stats', (_req, res) => {
       grossSales: Math.round(gross * 100) / 100,
       platformRevenue: Math.round(gross * 0.1 * 100) / 100,
       totalExchanges: db.select().from(exchanges).all().length,
+      totalChats: db.select().from(chatConversations).all().length,
+      totalMessages: db.select().from(chatMessages).all().length,
     },
     categorySales: [...byCategory.entries()].map(([category, v]) => ({ category, ...v })),
   });
@@ -104,8 +106,8 @@ router.get('/export/:type', (req, res) => {
   } else if (type === 'orders') {
     filename = 'smartbook-orders.csv';
     const rows = db.select().from(orders).orderBy(desc(orders.id)).all();
-    csv = toCsv(['Order Number', 'Buyer', 'Buyer Email', 'Total (PKR)', 'Payment', 'Status', 'Address', 'Created At'],
-      rows.map((o) => [o.orderNumber, o.buyerName, o.buyerEmail, o.totalAmount, o.paymentMethod, o.status, o.shippingAddress, o.createdAt]));
+    csv = toCsv(['Order Number', 'Buyer', 'Buyer Email', 'Buyer Phone/WhatsApp', 'Total (PKR)', 'Payment', 'Status', 'Expected Delivery', 'Tracking Note', 'Buyer Confirmed Receipt', 'Received At', 'Address', 'Created At'],
+      rows.map((o) => [o.orderNumber, o.buyerName, o.buyerEmail, o.buyerPhone, o.totalAmount, o.paymentMethod, o.status, o.expectedDeliveryDate, o.trackingNote, o.buyerConfirmedReceived ? 'Received' : 'Pending Receipt', o.receivedAt, o.shippingAddress, o.createdAt]));
   } else if (type === 'books') {
     filename = 'smartbook-books.csv';
     const rows = db.select().from(books).all();
@@ -122,6 +124,21 @@ router.get('/export/:type', (req, res) => {
     const rows = db.select().from(exchanges).orderBy(desc(exchanges.id)).all();
     csv = toCsv(['ID', 'Owner', 'Requester', 'Offered Book', 'Requested Book', 'Status', 'Created At'],
       rows.map((e) => [e.id, e.ownerName, e.requesterName, e.offeredBook, e.requestedBookTitle, e.status, e.createdAt]));
+  } else if (type === 'chats') {
+    filename = 'smartbook-chats.csv';
+    const convs = db.select().from(chatConversations).all();
+    const msgs = db.select().from(chatMessages).all();
+    csv = toCsv(['Conversation ID', 'Buyer', 'Staff', 'Staff Role', 'Book', 'Sender', 'Sender Role', 'Receiver', 'Message', 'Read', 'Created At'],
+      msgs.map((m) => {
+        const c = convs.find((x) => x.id === m.conversationId);
+        return [m.conversationId, c?.buyerName || '', c?.staffName || '', c?.staffRole || '', c?.bookTitle || '', m.senderName, m.senderRole, m.receiverId, m.message, m.isRead ? 'yes' : 'no', m.createdAt];
+      }));
+  } else if (type === 'notifications') {
+    filename = 'smartbook-notifications.csv';
+    const rows = db.select().from(notifications).all();
+    const nameById = new Map(db.select().from(users).all().map((u) => [u.id, u.name]));
+    csv = toCsv(['ID', 'User', 'Title', 'Message', 'Channel', 'Order ID', 'Read', 'Created At'],
+      rows.map((n) => [n.id, nameById.get(n.userId) || n.userId, n.title, n.message, n.channel, n.orderId || '', n.isRead ? 'yes' : 'no', n.createdAt]));
   } else {
     return res.status(400).json({ error: 'Unknown export type.' });
   }

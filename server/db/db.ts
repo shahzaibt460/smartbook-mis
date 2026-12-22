@@ -27,6 +27,7 @@ export function initDb() {
       role TEXT NOT NULL DEFAULT 'buyer',
       status TEXT NOT NULL DEFAULT 'active',
       daily_goal_pages INTEGER NOT NULL DEFAULT 20,
+      phone TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS books (
@@ -58,6 +59,11 @@ export function initDb() {
       payment_method TEXT NOT NULL DEFAULT 'Cash on Delivery',
       status TEXT NOT NULL DEFAULT 'Pending',
       shipping_address TEXT NOT NULL DEFAULT '',
+      buyer_phone TEXT NOT NULL DEFAULT '',
+      expected_delivery_date TEXT NOT NULL DEFAULT '',
+      tracking_note TEXT NOT NULL DEFAULT '',
+      buyer_confirmed_received INTEGER NOT NULL DEFAULT 0,
+      received_at TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
@@ -119,7 +125,63 @@ export function initDb() {
       updated_at TEXT NOT NULL,
       PRIMARY KEY (user_id, book_id)
     );
+
+    CREATE TABLE IF NOT EXISTS chat_conversations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      buyer_id INTEGER NOT NULL,
+      buyer_name TEXT NOT NULL,
+      buyer_email TEXT NOT NULL DEFAULT '',
+      staff_id INTEGER NOT NULL,
+      staff_name TEXT NOT NULL,
+      staff_email TEXT NOT NULL DEFAULT '',
+      staff_role TEXT NOT NULL,
+      book_id INTEGER NOT NULL DEFAULT 0,
+      book_title TEXT NOT NULL DEFAULT '',
+      last_message TEXT NOT NULL DEFAULT '',
+      last_message_at TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE (buyer_id, staff_id, book_id)
+    );
+    CREATE TABLE IF NOT EXISTS chat_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      conversation_id INTEGER NOT NULL,
+      sender_id INTEGER NOT NULL,
+      sender_name TEXT NOT NULL,
+      sender_role TEXT NOT NULL,
+      receiver_id INTEGER NOT NULL,
+      receiver_role TEXT NOT NULL,
+      message TEXT NOT NULL,
+      is_read INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_chat_messages_conv ON chat_messages (conversation_id, id);
+    CREATE TABLE IF NOT EXISTS notifications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      message TEXT NOT NULL,
+      channel TEXT NOT NULL DEFAULT 'in-app',
+      order_id INTEGER NOT NULL DEFAULT 0,
+      is_read INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications (user_id, id);
   `);
+
+  // ---- Migrations for pre-existing databases (add columns if missing) ----
+  const addColumn = (table: string, column: string, ddl: string) => {
+    const cols = sqlite.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === column)) {
+      sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+    }
+  };
+  addColumn('users', 'phone', "TEXT NOT NULL DEFAULT ''");
+  addColumn('orders', 'buyer_phone', "TEXT NOT NULL DEFAULT ''");
+  addColumn('orders', 'expected_delivery_date', "TEXT NOT NULL DEFAULT ''");
+  addColumn('orders', 'tracking_note', "TEXT NOT NULL DEFAULT ''");
+  addColumn('orders', 'buyer_confirmed_received', "INTEGER NOT NULL DEFAULT 0");
+  addColumn('orders', 'received_at', "TEXT NOT NULL DEFAULT ''");
 }
 
 initDb();

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api } from '../api';
-import { formatPKR, type Book } from '../types';
+import { formatPKR, type Book, type Order } from '../types';
+import OrderReceipt from '../components/OrderReceipt';
 import { BookCover, EmptyState } from '../components/BookCard';
 import { useAuth } from '../context/AuthContext';
 import { useCart, useToast } from '../context/AppContext';
@@ -14,6 +15,9 @@ export default function Cart() {
 
   const [paymentMethod, setPaymentMethod] = useState('Cash on Delivery');
   const [address, setAddress] = useState('');
+  const [buyerEmail, setBuyerEmail] = useState(user?.email || '');
+  const [buyerPhone, setBuyerPhone] = useState('');
+  const [placedOrder, setPlacedOrder] = useState<Order | null>(null);
   const [placing, setPlacing] = useState(false);
   const [stockMap, setStockMap] = useState<Record<number, Book>>({});
 
@@ -35,21 +39,27 @@ export default function Cart() {
   const deliveryFee = 0;
   const grandTotal = total + deliveryFee;
 
+  useEffect(() => { if (user && !buyerEmail) setBuyerEmail(user.email); }, [user, buyerEmail]);
+
   const checkout = async () => {
     if (!user) { navigate('/login', { state: { from: '/cart' } }); return; }
     if (address.trim().length < 8) { push('error', 'Please enter a full delivery address so the seller can reach you.'); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(buyerEmail.trim())) { push('error', 'Please enter a valid email — your confirmation receipt is sent there.'); return; }
+    const phoneDigits = buyerPhone.replace(/[^0-9]/g, '');
+    if (phoneDigits.length < 10 || phoneDigits.length > 15) { push('error', 'Please enter a valid WhatsApp number (e.g. 0300 1234567) so the seller can reach you.'); return; }
     setPlacing(true);
     try {
-      const order = await api<{ order: { orderNumber: string } }>('/api/orders', {
+      const order = await api<{ order: Order }>('/api/orders', {
         method: 'POST',
         body: {
           items: items.map((i) => ({ bookId: i.bookId, qty: i.qty })),
           paymentMethod, shippingAddress: address.trim(),
+          buyerEmail: buyerEmail.trim(), buyerPhone: buyerPhone.trim(),
         },
       });
       clear();
-      push('success', `Order ${order.order.orderNumber} placed! The seller will confirm it shortly.`);
-      navigate('/dashboard/buyer', { state: { tab: 'orders' } });
+      push('success', `Order ${order.order.orderNumber} placed! Confirmation sent to ${order.order.buyerEmail} and your WhatsApp.`);
+      setPlacedOrder(order.order);
     } catch (e) {
       push('error', e instanceof Error ? e.message : 'Checkout failed.');
     } finally { setPlacing(false); }
@@ -112,8 +122,18 @@ export default function Cart() {
               </select>
             </div>
             <div className="field">
-              <label htmlFor="addr">Delivery address *</label>
-              <textarea id="addr" className="input" rows={3} value={address} onChange={(e) => setAddress(e.target.value)} placeholder="House / street / area, City — and a phone number if possible" />
+              <label htmlFor="addr">Delivery Address *</label>
+              <textarea id="addr" className="input" rows={3} value={address} onChange={(e) => setAddress(e.target.value)} placeholder="House / street / area, City" />
+            </div>
+            <div className="field">
+              <label htmlFor="email">Email for confirmation receipt *</label>
+              <input id="email" type="email" className="input" value={buyerEmail} onChange={(e) => setBuyerEmail(e.target.value)} placeholder="you@gmail.com" />
+              <div className="hint">Your order receipt is emailed here (simulated) and mirrored to your in-app bell.</div>
+            </div>
+            <div className="field">
+              <label htmlFor="phone">WhatsApp Phone Number *</label>
+              <input id="phone" type="tel" className="input" value={buyerPhone} onChange={(e) => setBuyerPhone(e.target.value)} placeholder="0300 1234567" />
+              <div className="hint">Sellers use this for delivery updates. You will get a 1-click WhatsApp receipt after ordering.</div>
             </div>
 
             {!user && (
@@ -122,9 +142,16 @@ export default function Cart() {
             <button type="button" className="btn btn-primary btn-block" disabled={placing} onClick={checkout}>
               {placing ? 'Placing order…' : `Place Order · ${formatPKR(grandTotal)}`}
             </button>
-            <p className="small muted mt-2 text-center">Stock is deducted the moment your order is placed. Sellers then Confirm → Ship → Deliver.</p>
+            <p className="small muted mt-2 text-center">Stock is deducted the moment your order is placed. Sellers then Confirm → Ship → Out for Delivery → Deliver.</p>
           </div>
         </div>
+      )}
+
+      {placedOrder && (
+        <OrderReceipt
+          order={placedOrder}
+          onClose={() => { setPlacedOrder(null); navigate('/dashboard/buyer', { state: { tab: 'orders' } }); }}
+        />
       )}
     </div>
   );

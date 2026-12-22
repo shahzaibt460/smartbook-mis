@@ -3,12 +3,11 @@ import { Link, useLocation } from 'react-router-dom';
 import { api, trackActivity } from '../api';
 import { formatDate, formatPKR, type Book, type Bookmark, type Exchange, type Order, type ReadingProgress } from '../types';
 import { BookCover, EmptyState, Spinner } from '../components/BookCard';
+import OrderReceipt, { DeliveryTimeline, StatusBadge } from '../components/OrderReceipt';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/AppContext';
 
 const STATUS_BADGE: Record<string, string> = {
-  Pending: 'badge-amber', Confirmed: 'badge-blue', Shipped: 'badge-purple',
-  Delivered: 'badge-green', Cancelled: 'badge-red',
   Accepted: 'badge-green', Rejected: 'badge-red', Completed: 'badge-blue',
 };
 
@@ -35,6 +34,8 @@ export default function BuyerDashboard() {
   const [loading, setLoading] = useState(true);
   const [goal, setGoal] = useState(user?.dailyGoalPages || 20);
   const [savingGoal, setSavingGoal] = useState(false);
+  const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
+  const [confirmingId, setConfirmingId] = useState<number | null>(null);
 
   const load = async () => {
     try {
@@ -59,6 +60,28 @@ export default function BuyerDashboard() {
   }, []);
 
   useEffect(() => { if (location.state?.tab) setTab(location.state.tab); }, [location.state]);
+
+  useEffect(() => {
+    if (tab !== 'orders') return;
+    const timer = window.setInterval(() => {
+      api<{ orders: Order[] }>('/api/orders/my')
+        .then((o) => setOrders(o.orders))
+        .catch(() => undefined);
+    }, 10000);
+    return () => window.clearInterval(timer);
+  }, [tab]);
+
+  const confirmReceived = async (order: Order) => {
+    setConfirmingId(order.id);
+    try {
+      const d = await api<{ order: Order }>(`/api/orders/${order.id}/confirm-received`, { method: 'POST', body: {} });
+      setOrders((list) => list.map((o) => (o.id === order.id ? d.order : o)));
+      push('success', `Thank you! Receipt confirmed for ${d.order.orderNumber}. The seller and admin can now see it.`);
+      trackActivity({ lastAction: `Confirmed receipt of order ${d.order.orderNumber}` });
+    } catch (e) {
+      push('error', e instanceof Error ? e.message : 'Could not confirm receipt.');
+    } finally { setConfirmingId(null); }
+  };
 
   const saveGoal = async () => {
     const pages = Math.max(1, Math.min(500, Number(goal) || 20));
@@ -152,30 +175,61 @@ export default function BuyerDashboard() {
 
       {tab === 'orders' && (
         <>
+          <p className="muted small">Delivery progress refreshes automatically every 10 seconds. 🔔 status alerts also land in your notification bell.</p>
           {orders.length === 0 ? (
-            <EmptyState title="No orders yet" action={<Link to="/browse" className="btn btn-primary">Browse &amp; Buy Books</Link>}>
-              When you check out, your order will appear here with live status updates from the seller.
+            <EmptyState title="No orders yet" action={<Link to="/browse" className="btn btn-primary">Browse & Buy Books</Link>}>
+              When you check out, your order will appear here with a live delivery timeline.
             </EmptyState>
-          ) : orders.map((o) => (
-            <div key={o.id} className="order-card">
-              <div className="order-head">
-                <span className="num">{o.orderNumber}</span>
-                <span className={`badge ${STATUS_BADGE[o.status] || 'badge-gray'}`}>{o.status}</span>
+          ) : orders.map((o) => {
+            const canConfirm = ['Shipped', 'Out for Delivery', 'Delivered'].includes(o.status) && !o.buyerConfirmedReceived;
+            return (
+              <div key={o.id} className="order-card">
+                <div className="order-head">
+                  <span className="num">{o.orderNumber}</span>
+                  <span style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+                    {o.buyerConfirmedReceived
+                      ? <span className="badge badge-green">✓ Received {o.receivedAt ? formatDate(o.receivedAt) : ''}</span>
+                      : o.status !== 'Cancelled' && <span className="badge badge-gray">Pending Receipt</span>}
+                    <StatusBadge status={o.status} />
+                  </span>
+                </div>
+
+                <div className="mt-2 mb-4"><DeliveryTimeline order={o} /></div>
+
+                <div className="order-items">
+                  {o.items.map((it) => (
+                    <div key={it.id} className="order-item-row">
+                      <span><Link to={`/book/${it.bookId}`}>{it.title}</Link> × {it.qty}</span>
+                      <span>{formatPKR(it.price * it.qty)}</span>
+                    </div>
+                  ))}
+                </div>
+                <div className="contact-grid mt-4">
+                  <div><div className="c-label">Expected Delivery</div><b>{o.expectedDeliveryDate || 'To be confirmed by seller'}</b></div>
+                  <div><div className="c-label">Email Receipt</div>{o.buyerEmail}</div>
+                  <div><div className="c-label">WhatsApp</div>{o.buyerPhone || '—'}</div>
+                  <div><div className="c-label">Payment</div>{o.paymentMethod} · <b>{formatPKR(o.totalAmount)}</b></div>
+                  <div><div className="c-label">Deliver To</div>{o.shippingAddress}</div>
+                  <div><div className="c-label">Placed</div>{formatDate(o.createdAt)}</div>
+                </div>
+                {o.trackingNote && <p className="small muted mt-2">Seller tracking note: “{o.trackingNote}”</p>}
+
+                <div className="status-actions mt-4">
+                  {canConfirm && (
+                    <button type="button" className="btn btn-primary btn-sm" disabled={confirmingId === o.id} onClick={() => confirmReceived(o)}>
+                      {confirmingId === o.id ? 'Confirming…' : '✓ Confirm Order Received'}
+                    </button>
+                  )}
+                  {o.buyerConfirmedReceived && <span className="small" style={{ color: 'var(--green)', fontWeight: 700, alignSelf: 'center' }}>✓ You confirmed receipt — seller &amp; admin notified.</span>}
+                  <button type="button" className="btn btn-outline btn-sm" onClick={() => setReceiptOrder(o)}>🧾 Email / WhatsApp Receipt</button>
+                  <Link to={`/reader/${o.items[0]?.bookId || ''}`} className="btn btn-outline btn-sm">Read Book</Link>
+                </div>
               </div>
-              <div className="order-items">
-                {o.items.map((it) => (
-                  <div key={it.id} className="order-item-row">
-                    <span><Link to={`/book/${it.bookId}`}>{it.title}</Link> × {it.qty}</span>
-                    <span>{formatPKR(it.price * it.qty)}</span>
-                  </div>
-                ))}
-              </div>
-              <div className="order-items mt-2 small muted">
-                <div className="order-item-row"><span>Payment: {o.paymentMethod}</span><span>Placed {formatDate(o.createdAt)}</span></div>
-                <div className="order-item-row"><span>Deliver to: {o.shippingAddress}</span><b style={{ color: 'var(--ink)' }}>Total {formatPKR(o.totalAmount)}</b></div>
-              </div>
-            </div>
-          ))}
+            );
+          })}
+          {receiptOrder && (
+            <OrderReceipt order={receiptOrder} onClose={() => setReceiptOrder(null)} />
+          )}
         </>
       )}
 

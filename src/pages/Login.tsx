@@ -63,7 +63,7 @@ export default function Login() {
           New to SmartBook? <Link to="/signup">Create an account →</Link>
         </p>
         <div className="alert alert-info mt-4" style={{ marginBottom: 0 }}>
-          <b>System Administrator</b> only: <span style={{ fontFamily: 'monospace' }}>admin@smartbook.com</span> / <span style={{ fontFamily: 'monospace' }}>Admin@1234</span> — seeded permanently in the database. All Buyers and Sellers register their own accounts.
+          <b>Seeded accounts:</b> System Admin <span style={{ fontFamily: 'monospace' }}>admin@smartbook.com</span> / <span style={{ fontFamily: 'monospace' }}>Admin@1234</span> · Official Store seller <span style={{ fontFamily: 'monospace' }}>seller@smartbook.com</span> / <span style={{ fontFamily: 'monospace' }}>Seller@1234</span>. New Buyers/Sellers can also register below.
         </div>
       </form>
     </div>

@@ -3,6 +3,7 @@ import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/AppContext';
 import { dashboardPath } from '../types';
+import NotificationBell from './NotificationBell';
 
 const NAV_LINKS = [
   { to: '/', label: 'Home' },
@@ -54,6 +55,7 @@ export default function Navbar() {
 
           {user ? (
             <>
+              <NotificationBell />
               <span className="nav-user-chip" title={`${user.name} — ${user.email}`}>
                 <span className="nav-avatar">{user.name.slice(0, 1).toUpperCase()}</span>
                 <span className="nav-user-name">{user.name.split(' ')[0]}</span>

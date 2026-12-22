@@ -96,6 +96,18 @@ export default function BookDetail() {
           <div style={{ display: 'flex', gap: '0.8rem', flexWrap: 'wrap', marginTop: '0.9rem' }}>
             <Link to={`/reader/${book.id}`} className="btn btn-dark">📖 Read in Digital Library</Link>
             <button type="button" className="btn btn-amber" onClick={requestExchange}>⇄ Request Exchange</button>
+            {user && user.role === 'buyer' && book.sellerId !== user.id && (
+              <button
+                type="button"
+                className="btn btn-outline"
+                onClick={() => {
+                  trackActivity({ currentBookTitle: book.title, lastAction: `Opened chat with seller about “${book.title}”` });
+                  window.dispatchEvent(new CustomEvent('smartbook:open-chat', { detail: { staffId: book.sellerId, bookId: book.id, bookTitle: book.title } }));
+                }}
+              >
+                💬 Chat with Seller
+              </button>
+            )}
           </div>
           {!user && <p className="small muted mt-4">You can browse and read a preview without an account. Log in to buy, exchange, or to have your reading progress tracked live.</p>}
 

@@ -10,6 +10,8 @@ import orderRoutes from './routes/orders';
 import exchangeRoutes from './routes/exchanges';
 import userRoutes from './routes/user';
 import adminRoutes from './routes/admin';
+import chatRoutes from './routes/chat';
+import notificationRoutes from './routes/notifications';
 import { optionalAuth } from './middleware/optionalAuth';
 
 dotenv.config({ path: path.join(__dirname, '..', '.env') });
@@ -37,6 +39,8 @@ app.use('/api/exchanges', exchangeRoutes);
 app.use('/api/user', userRoutes);
 app.use('/api', userRoutes); // /api/activity, /api/progress, /api/bookmarks, /api/recommendations
 app.use('/api/admin', adminRoutes);
+app.use('/api/chat', chatRoutes);
+app.use('/api/notifications', notificationRoutes);
 
 // API 404 for unknown routes
 app.use('/api', (_req, res) => {
